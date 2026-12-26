@@ -56,20 +56,30 @@ export default function Home(){
 }
 function Ask({note}:{note:string}){
   const [q,type]=useState(''), [result,show]=useState(''), [busy,wait]=useState(false)
+  const [focus,toggle]=useState(false), [info,report]=useState('')
   async function ask(question:string){
-    type(question); wait(true);show('')
+    wait(true);show('');report('')
     try{
-      const response=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note,question})})
-      const data=await response.json()
-      show(data.answer||data.error)
-    }catch{show('Connection failed. Try again.')}
+      const response=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note,question,focus})})
+      if(!response.ok){show((await response.json()).error);return}
+      const ids=response.headers.get('X-Passages')
+      report(response.headers.get('X-Cache')+' · '+(focus?'Passages '+ids:'Whole note'))
+      const reader=response.body!.pipeThrough(new TextDecoderStream()).getReader()
+      while(true){
+        const {done,value}=await reader.read()
+        if(done) break
+        show(previous=>previous+value)
+      }
+    }catch{show('Connection interrupted. Please retry.')}
     finally{wait(false)}
   }
   return <aside className="ai">
     <header><Sparkles color="#be9aff"/>Ask MindVault</header>
-    <p>Each request sends this note and your question to OpenAI. Previous answers stay out of the conversation.</p>
+    <p>On a cache miss, Groq receives your question and {focus?'up to three passages':'the selected note'}. Answers are cached for 10 minutes.</p>
+    <label><input style={{width:'auto'}} type="checkbox" checked={focus} disabled={busy} onChange={e=>toggle(e.target.checked)}/>Focus on keyword matches</label>
     {['Summarize this note','Quiz me on the key ideas','Explain it in simpler terms'].map(s=><button disabled={busy} key={s} onClick={()=>type(s)}>{s}</button>)}
-    <output>{busy?'Thinking…':result}</output>
+    {info && <small>{info}</small>}
+    <output>{result||(busy?'Thinking…':'')}</output>
     <form onSubmit={e=>{e.preventDefault();ask(q)}}><input placeholder="Ask about this note" value={q} disabled={busy} onChange={e=>type(e.target.value)}/><button className="primary" aria-label="Send question" disabled={busy||!q.trim()}><ArrowUp size={18}/></button></form>
   </aside>
 }

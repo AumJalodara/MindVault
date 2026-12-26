@@ -1,9 +1,17 @@
 # MindVault
 
-Run npm run dev and open http://127.0.0.1:3000. Use locally only. No authentication or rate limiting.
+A single-user local Next.js notebook. Use Node 24, run npm ci, copy .env.example to .env.local if needed, set GROQ_API_KEY and run npm run dev. Open http://127.0.0.1:3000. Restart after changing environment settings. Never commit .env.local.
 
-Copy .env.example to .env.local, enter your OpenAI API key there and restart. Requests can incur API charges.
+## Follow a question through the app
 
-Ask the first note what the model remembers. Then ask about something absent. Compare answers with the instructions in app/api/ask/route.ts. The browser passes context explicitly in app/page.tsx. No automatic retrieval or conversation history yet.
+1. In app/page.tsx, Ask sends one note, the question and a focus flag to /api/ask. Notes stay in browser localStorage until you clear site data. Previous answers are excluded.
+2. In app/api/ask/route.ts, retrieve splits the note at blank lines and every 1,200 characters. Focus ranks passages by matching question terms and keeps three. Ties favor earlier passages. With focus off, all passages are included.
+3. The server hashes the model, instructions, passages and question for a cache lookup. A hit skips Groq. A miss sends system instructions and user data as separate messages. Model citations such as [2] refer to passage numbers and can be wrong.
+4. The SDK receives token fragments. The route forwards text as it arrives. Only a completed answer is cached for ten minutes. Token limits count model units, not characters.
+5. Set REDIS_URL to your Redis connection string to share answers across server restarts. Use a private instance because answer text may contain note content. For local Docker use docker run --rm -p 127.0.0.1:6379:6379 redis:7-alpine and uncomment REDIS_URL in .env.local. Otherwise a per-process memory cache holds up to 100 entries. A restart clears memory.
 
-Notes live in localStorage for this browser and origin. Clearing site data removes them. Use one tab at a time.
+## Experiment
+
+Ask the same question twice. Watch miss change to hit. Edit the relevant passage and ask again. Try focus with four paragraphs and a keyword in the last one. Compare the passage numbers.
+
+Run node --test ask.test.mjs for simulated Groq tests. Run npm run build for production checks. Keep this app local. It has no authentication, user isolation or rate limits. Focus uses keyword retrieval within one note. Cross-note vector search and conversation memory are future work.
