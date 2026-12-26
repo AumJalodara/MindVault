@@ -63,7 +63,8 @@ function Ask({note}:{note:string}){
       const response=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note,question,focus})})
       if(!response.ok){show((await response.json()).error);return}
       const ids=response.headers.get('X-Passages')
-      report(response.headers.get('X-Cache')+' · '+(focus?'Passages '+ids:'Whole note'))
+      const remaining=response.headers.get('X-RateLimit-Remaining')
+      report(response.headers.get('X-Cache')+(remaining===null?' · Free hit':' · '+remaining+' calls left')+' · '+(focus?'Passages '+ids:'Whole note'))
       const reader=response.body!.pipeThrough(new TextDecoderStream()).getReader()
       while(true){
         const {done,value}=await reader.read()

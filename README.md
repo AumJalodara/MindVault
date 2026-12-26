@@ -15,3 +15,11 @@ A single-user local Next.js notebook. Use Node 24, run npm ci, copy .env.example
 Ask the same question twice. Watch miss change to hit. Edit the relevant passage and ask again. Try focus with four paragraphs and a keyword in the last one. Compare the passage numbers.
 
 Run node --test ask.test.mjs for simulated Groq tests. Run npm run build for production checks. Keep this app local. It has no authentication, user isolation or rate limits. Focus uses keyword retrieval within one note. Cross-note vector search and conversation memory are future work.
+
+## Phase 3 — local cache and cost control
+
+On this Windows installation, npm run dev and npm start check the local Memurai Developer server before launching Next.js. It runs independently on 127.0.0.1:6379 with disk persistence off. The executable and local configuration under .redis-local are excluded from Git. A fresh clone can use any local Redis server and REDIS_URL=redis://127.0.0.1:6379 in .env.local.
+
+The first uncached request opens a 60-second window shared by this single-user app. INCR counts attempts, including provider failures. EXPIRE sets the timer only on the first attempt. One Lua script keeps these operations atomic. Requests above 10 receive HTTP 429 with Retry-After. Hits skip the counter. This protects model usage, not all HTTP traffic. During outages the memory counter is separate per worker and switching backends can give a fresh budget.
+
+Run node redis-check.mjs against local test database 14. This uses real Redis and simulated model responses. Test answers expire after 10 minutes.

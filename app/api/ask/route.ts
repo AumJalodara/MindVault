@@ -6,6 +6,27 @@ const memory=new Map<string,{answer:string,until:number}>()
 const ttl=600
 let redis:Redis|undefined
 
+let connecting:Promise<void>|undefined
+const budget=10
+let used=0, resetAt=0
+
+// Atomically increment and set expiry once, even with simultaneous requests.
+async function reserve(db?:Redis){
+  if(db){
+    try{
+      const [count,seconds]=await db.eval(`
+        local n=redis.call('INCR',KEYS[1])
+        if n==1 then redis.call('EXPIRE',KEYS[1],60) end
+        return {n,redis.call('TTL',KEYS[1])}
+      `,1,'mindvault:limit:local') as [number,number]
+      return {count,seconds:Math.max(1,seconds)}
+    }catch{/* Keep a process-local limit during an outage. */}
+  }
+  const now=Date.now()
+  if(now>=resetAt){used=0;resetAt=now+60000}
+  return {count:++used,seconds:Math.ceil((resetAt-now)/1000)}
+}
+
 async function cache(){
   if(process.env.REDIS_URL){
     try{
@@ -13,7 +34,8 @@ async function cache(){
         lazyConnect:true, connectTimeout:800,commandTimeout:1000,
         maxRetriesPerRequest:0,retryStrategy:()=>null
       }).on('error',()=>{})
-      if(['wait','end'].includes(redis.status)) await redis.connect()
+      if(['wait','end'].includes(redis.status)) connecting ??= redis.connect().finally(()=>{connecting=undefined})
+      await connecting
       if(redis.status==='ready') return redis
     }catch{/* Fall back to this worker's memory. */}
   }
@@ -52,6 +74,11 @@ export async function POST(req:Request){
   const headers={'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store',
     'X-Cache':backend+(hit?' hit':' miss'),'X-Passages':passages.map(p=>p.id).join(', ')}
   if(hit) return new Response(hit,{headers})
+  const {count,seconds}=await reserve(db)
+  if(count>budget) return Response.json(
+    {error:'MindVault limit reached. Try again in '+seconds+' seconds.'},
+    {status:429,headers:{'Retry-After':String(seconds),'Cache-Control':'no-store'}})
+  Object.assign(headers,{'X-RateLimit-Remaining':String(budget-count)})
   try{
     const client=new Groq({apiKey,timeout:45000,maxRetries:0})
     const stream=await client.chat.completions.create({
