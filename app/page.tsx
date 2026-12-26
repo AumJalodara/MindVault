@@ -1,5 +1,6 @@
 'use client'
 import {useEffect,useState} from 'react'
+import {createClient,type Session} from '@supabase/supabase-js'
 import {Layers, Plus, Search, Sparkles, ArrowUp, FileText, Trash2} from 'lucide-react'
 
 const initial = [
@@ -7,7 +8,116 @@ const initial = [
   {id:2,title:'What is a token?',body:'A token is a unit of text that a model processes. It might be a word, part of a word or punctuation. The context window limits how many tokens fit in one interaction.'},
   {id:3,title:'Retrieval experiments',body:'Goal — answer questions across many notes.\n\n1. Split long notes into smaller passages.\n2. Create an embedding for each passage.\n3. Retrieve passages similar to the question.\n4. Send the best matches with the question and ask for sources.'}
 ]
+const url=process.env.NEXT_PUBLIC_SUPABASE_URL
+const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+const cloud=url&&key?createClient(url,key):null
+
 export default function Home(){
+  const [session,setSession]=useState<Session|null|undefined>(undefined)
+  useEffect(()=>{
+    if(!cloud)return
+    const {data}=cloud.auth.onAuthStateChange((_,session)=>setSession(session))
+    return ()=>data.subscription.unsubscribe()
+  },[])
+  if(!cloud)return url||key?<p>Incomplete Supabase configuration.</p>:<Local/>
+  if(session===undefined)return <p>Opening MindVault…</p>
+  return session?<Notebook key={session.user.id} session={session}/>:<Login/>
+}
+
+function Login(){
+  const [signup,mode]=useState(false),[message,report]=useState(''),[busy,wait]=useState(false)
+  return <aside style={{maxWidth:420,margin:'12vh auto',borderRadius:18,padding:32}}>
+    <header><Layers color="#ba9aff"/>MindVault</header>
+    <h2>{signup?'Create your account':'Sign in to your notebook'}</h2>
+    <form style={{display:'grid',gap:18,padding:18}} onSubmit={async e=>{
+      e.preventDefault()
+      const fields=new FormData(e.currentTarget)
+      const credentials={email:String(fields.get('email')).trim(),password:String(fields.get('password'))}
+      wait(true);report('')
+      try{
+        const {error}=signup?await cloud!.auth.signUp({...credentials,options:{emailRedirectTo:location.origin}}):
+          await cloud!.auth.signInWithPassword(credentials)
+        if(error)report(error.message)
+        else if(signup)report('Check your email to confirm your account.')
+      }catch{report('Unable to reach Supabase.')}finally{wait(false)}
+    }}>
+      <input required type="email" name="email" autoComplete="email" placeholder="Email" aria-label="Email"/>
+      <input required type="password" name="password" minLength={signup?8:1} autoComplete={signup?'new-password':'current-password'} placeholder="Password" aria-label="Password"/>
+      <button className="primary" disabled={busy}>{signup?'Create account':'Sign in'}</button>
+    </form>
+    <output>{message}</output>
+    <button disabled={busy} onClick={()=>{mode(!signup);report('')}}>{signup?'Already registered? Sign in':'Create an account'}</button>
+  </aside>
+}
+
+type Note={id:string,title:string,body:string}
+const blank:Note={id:'',title:'',body:''}
+function Notebook({session}:{session:Session}){
+  const [list,setList]=useState<Note[]>([]),[draft,edit]=useState(blank)
+  const [query,search]=useState(''),[dirty,change]=useState(false)
+  const [busy,wait]=useState(true),[message,report]=useState('Loading…')
+  useEffect(()=>{
+    let active=true
+    cloud!.from('notes').select('id,title,body').order('created_at',{ascending:false}).then(({data,error})=>{
+      if(!active)return
+      if(data){setList(data);edit(data[0]??blank)}
+      report(error?.message??'Private notebook');wait(false)
+    })
+    return ()=>{active=false}
+  },[])
+  useEffect(()=>{
+    if(!dirty)return
+    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true}
+    window.addEventListener('beforeunload',warn)
+    return ()=>window.removeEventListener('beforeunload',warn)
+  },[dirty])
+  const discard=()=>!dirty||confirm('Discard unsaved edits?')
+  function open(n:Note){
+    if(discard()){edit(n);change(false);report('Private notebook')}
+  }
+  async function persist(remove=false){
+    if(remove&&!confirm('Delete this note and its edits?'))return
+    wait(true)
+    try{
+      const table=cloud!.from('notes')
+      const values={title:draft.title,body:draft.body}
+      const action=remove?table.delete().eq('id',draft.id):draft.id?
+        table.update(values).eq('id',draft.id):table.insert(values)
+      const {data,error}=await action.select('id,title,body').single()
+      if(error){report(error.message);return}
+      const rest=list.filter(n=>n.id!==draft.id)
+      setList(remove?rest:[data,...rest]);edit(remove?rest[0]??blank:data)
+      change(false);report(remove?'Deleted':'Saved to Supabase')
+    }catch{report('Connection failed. Retry your changes.')}finally{wait(false)}
+  }
+  return <main>
+    <aside>
+      <header><Layers color="#ba9aff"/>MindVault</header>
+      <span>{session.user.email}</span>
+      <button disabled={busy} onClick={async()=>{if(discard()){
+        const {error}=await cloud!.auth.signOut({scope:'local'})
+        if(error)report(error.message)
+      }}}>Sign out</button>
+      <button className="primary" disabled={busy} onClick={()=>open(blank)}><Plus size={18}/>New note</button>
+      <label><Search size={17}/><input placeholder="Search notes" value={query} onChange={e=>search(e.target.value)}/></label>
+      <nav>{list.filter(n=>(n.title+' '+n.body).toLowerCase().includes(query.toLowerCase())).map(n=>
+        <button disabled={busy} key={n.id} className={draft.id===n.id?'active':''} onClick={()=>open(n)}><FileText size={16}/><span>{n.title||'Untitled'}</span></button>)}</nav>
+    </aside>
+    <section>
+      <div className="bar"><span role="status">{message}</span>
+        <button className="primary" disabled={busy||!dirty} onClick={()=>persist()}>Save</button>
+        <button aria-label="Delete note" disabled={busy||!draft.id} onClick={()=>persist(true)}><Trash2 size={17}/></button>
+      </div>
+      <article>
+        <input disabled={busy} aria-label="Note title" placeholder="Untitled" value={draft.title} onChange={e=>{edit({...draft,title:e.target.value});change(true);report('Unsaved edits')}}/>
+        <textarea disabled={busy} aria-label="Note content" placeholder="Start writing…" value={draft.body} onChange={e=>{edit({...draft,body:e.target.value});change(true);report('Unsaved edits')}}/>
+      </article>
+    </section>
+    <Ask key={draft.id} note={draft.title+'\n'+draft.body}/>
+  </main>
+}
+
+function Local(){
   const [notes,set]=useState(initial), [id,select]=useState(1), [query,search]=useState('')
   const [status,save]=useState('Loading…')
   useEffect(()=>{
@@ -60,7 +170,10 @@ function Ask({note}:{note:string}){
   async function ask(question:string){
     wait(true);show('');report('')
     try{
-      const response=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({note,question,focus})})
+      const token=(await cloud?.auth.getSession())?.data.session?.access_token
+      const headers=new Headers({'Content-Type':'application/json'})
+      if(token)headers.set('Authorization','Bearer '+token)
+      const response=await fetch('/api/ask',{method:'POST',headers,body:JSON.stringify({note,question,focus})})
       if(!response.ok){show((await response.json()).error);return}
       const ids=response.headers.get('X-Passages')
       const remaining=response.headers.get('X-RateLimit-Remaining')

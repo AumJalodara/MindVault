@@ -23,3 +23,14 @@ On this Windows installation, npm run dev and npm start check the local Memurai 
 The first uncached request opens a 60-second window shared by this single-user app. INCR counts attempts, including provider failures. EXPIRE sets the timer only on the first attempt. One Lua script keeps these operations atomic. Requests above 10 receive HTTP 429 with Retry-After. Hits skip the counter. This protects model usage, not all HTTP traffic. During outages the memory counter is separate per worker and switching backends can give a fresh budget.
 
 Run node redis-check.mjs against local test database 14. This uses real Redis and simulated model responses. Test answers expire after 10 minutes.
+
+## Phase 4 — enable Supabase
+
+Apply supabase/migrations/202612260001_notes.sql once in a fresh Supabase project. Allow http://127.0.0.1:3000 as a redirect URL under Authentication. Add these two settings in .env.local, then restart npm run dev.
+
+    NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLISHABLE_KEY
+
+Use a publishable key only. Never put a secret or service role key in the browser. Register, confirm your email if prompted, then sign in. Click Save to persist cloud edits. Previous browser-only notes stay in local storage. With neither setting configured the app opens the local notebook and production Ask is disabled.
+
+Supabase Auth manages users and refreshes sessions. The browser sends its access token to PostgREST and /api/ask. Row-level security checks owner_id against auth.uid() for each operation. Ask verifies the token with getUser before selecting a per-user Redis budget and answer cache. Test isolation using two accounts in separate browser profiles. Each should see only its own saved notes.
